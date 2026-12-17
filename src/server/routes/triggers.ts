@@ -1,15 +1,21 @@
-import { Hono } from "hono";
 import type {
   OnAppInstallRequest,
+  OnAppUpgradeRequest,
   OnModActionRequest,
+  OnModMailRequest,
   TriggerResponse,
 } from "@devvit/web/shared";
+import { Hono } from "hono";
+
+import { isBanAction, isRemovalAction } from "../../shared/types";
+import { maybeBanUser } from "../core/evaluate";
+import { replyBanFromModMail, replyModMailQuery } from "../core/modmail";
 import {
-  isBanAction,
-  isRemovalAction,
+  removeBanIfRecent,
+  removeRemovalAction,
   storeBan,
   storeRemovalAction,
-} from "../core/strikes";
+} from "../core/store";
 
 export const triggers = new Hono();
 
@@ -22,23 +28,23 @@ triggers.post("/app-install", async (c) => {
     {
       status: "success",
     },
-    200
+    200,
   );
 });
 
 triggers.post("/app-upgrade", async (c) => {
   // url from devvit triggers.onAppUpgrade
-  const input = await c.req.json<OnAppInstallRequest>();
+  const input = await c.req.json<OnAppUpgradeRequest>();
   console.log("App upgraded to subreddit: r/" + input.subreddit?.name);
   return c.json<TriggerResponse>(
     {
       status: "success",
     },
-    200
+    200,
   );
 });
 
-function handleAddRemovalReason(input: OnModActionRequest) {
+async function handleAddRemovalReason(input: OnModActionRequest) {
   if (input.action !== "addremovalreason") {
     return false;
   }
@@ -46,6 +52,7 @@ function handleAddRemovalReason(input: OnModActionRequest) {
   if (input.targetComment) {
     action = {
       createdAt: input.actionedAt,
+      modType: "mod",
       target: {
         id: input.targetComment.id,
         author: input.targetUser?.name,
@@ -56,6 +63,7 @@ function handleAddRemovalReason(input: OnModActionRequest) {
   } else if (input.targetPost) {
     action = {
       createdAt: input.actionedAt,
+      modType: "mod",
       target: {
         id: input.targetPost.id,
         author: input.targetUser?.name,
@@ -65,14 +73,54 @@ function handleAddRemovalReason(input: OnModActionRequest) {
     };
   }
   if (isRemovalAction(action)) {
-    storeRemovalAction(action);
+    if (await storeRemovalAction(action)) {
+      await maybeBanUser(action.target.author);
+    }
     return true;
   } else {
-    console.error("RemovalReason not handled", input, action);}
+    console.error("RemovalReason not handled", input, action);
+  }
   return false;
 }
 
-function handleBan(input: OnModActionRequest) {
+async function handleApprove(input: OnModActionRequest) {
+  if (input.action !== "approvecomment" && input.action !== "approvelink") {
+    return false;
+  }
+  let action = undefined;
+  if (input.targetComment) {
+    action = {
+      createdAt: input.actionedAt,
+      modType: "mod",
+      target: {
+        id: input.targetComment.id,
+        author: input.targetUser?.name,
+        createdAt: input.targetComment.createdAt,
+        postId: input.targetComment.postId,
+      },
+    };
+  } else if (input.targetPost) {
+    action = {
+      createdAt: input.actionedAt,
+      modType: "mod",
+      target: {
+        id: input.targetPost.id,
+        author: input.targetUser?.name,
+        createdAt: input.targetPost.createdAt,
+        postId: input.targetPost.id,
+      },
+    };
+  }
+  if (isRemovalAction(action)) {
+    await removeRemovalAction(action);
+    return true;
+  } else {
+    console.error("Approve not handled", input, action);
+  }
+  return false;
+}
+
+async function handleBan(input: OnModActionRequest) {
   if (input.action !== "banuser") {
     return false;
   }
@@ -81,7 +129,7 @@ function handleBan(input: OnModActionRequest) {
     user: input.targetUser?.name,
   };
   if (isBanAction(ban)) {
-    storeBan(ban);
+    await storeBan(ban);
     return true;
   } else {
     console.error("Ban not handled", input, ban);
@@ -89,22 +137,89 @@ function handleBan(input: OnModActionRequest) {
   return false;
 }
 
+async function handleUnban(input: OnModActionRequest) {
+  if (input.action !== "unbanuser") {
+    return false;
+  }
+  const unban = {
+    createdAt: input.actionedAt,
+    user: input.targetUser?.name,
+  };
+  if (isBanAction(unban)) {
+    await removeBanIfRecent(unban);
+    return true;
+  } else {
+    console.error("Unban not handled", input, unban);
+  }
+  return false;
+}
+
 triggers.post("/mod-action", async (c) => {
   // url from devvit triggers.onModAction
   const input = await c.req.json<OnModActionRequest>();
-  // console.log("new mod action:", input);
-  if (handleAddRemovalReason(input) || handleBan(input)) {
+  console.debug("new mod action:", input);
+  const handled = await Promise.all([
+    handleAddRemovalReason(input),
+    handleBan(input),
+    handleApprove(input),
+    handleUnban(input),
+  ]);
+  if (handled.some((a) => a)) {
     return c.json<TriggerResponse>(
       {
         status: "success",
       },
-      200
+      200,
     );
   }
   return c.json<TriggerResponse>(
     {
       status: "skipped",
     },
-    200
+    200,
+  );
+});
+
+async function handleModMailQuery(input: OnModMailRequest) {
+  if (input.isAutoGenerated) {
+    return false;
+  }
+  if (input.conversationType != "internal") {
+    return false;
+  }
+  if (input.conversationState != "new") {
+    return false;
+  }
+  return await replyModMailQuery(input.conversationId);
+}
+
+async function handleBanReply(input: OnModMailRequest) {
+  if (input.isAutoGenerated) {
+    return false;
+  }
+  if (input.conversationType != "internal") {
+    return false;
+  }
+  return await replyBanFromModMail(input);
+}
+
+triggers.post("/mod-mail", async (c) => {
+  // url from devvit triggers.onModAction
+  const input = await c.req.json<OnModMailRequest>();
+  console.debug("new mod-mail", input);
+  const handled = await Promise.all([handleModMailQuery(input), handleBanReply(input)]);
+  if (handled.some((a) => a)) {
+    return c.json<TriggerResponse>(
+      {
+        status: "success",
+      },
+      200,
+    );
+  }
+  return c.json<TriggerResponse>(
+    {
+      status: "skipped",
+    },
+    200,
   );
 });

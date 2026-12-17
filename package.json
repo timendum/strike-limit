@@ -5,10 +5,14 @@
   "license": "BSD-3-Clause",
   "type": "module",
   "scripts": {
-    "checks": "npm run lint && npm run type-check",
-    "lint": "eslint src",
-    "type-check": "tsc --noEmit -p .",
-    "prettier": "npx prettier -w src",
+    "checks": "npm run lint && npm run format:check && npm run type-check",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "oxlint src test",
+    "lint:fix": "oxlint src test --fix",
+    "type-check": "tsc --noEmit -p tsconfig.test.json",
+    "format": "oxfmt src test",
+    "format:check": "oxfmt --check src test",
     "build": "vite build",
     "deploy": "npm run build && devvit upload",
     "dev": "vite build && devvit playtest",
@@ -16,21 +20,24 @@
     "launch": "npm run build && npm run deploy && devvit publish"
   },
   "engines": {
-    "node": ">=22.6.0"
+    "node": ">=24.18"
   },
   "dependencies": {
-    "@devvit/public-api": "^0.12.18",
-    "@devvit/web": "0.12.18",
-    "@hono/node-server": "^1.19.13",
-    "devvit": "0.12.18",
-    "hono": "^4.12.12",
-    "temporal-polyfill": "^0.3.2"
+    "@devvit/web": "^0.15.1",
+    "@hono/node-server": "^2.1.3",
+    "devvit": "^0.15.1",
+    "hono": "^4.13.14",
+    "temporal-polyfill": "^1.0.5"
   },
   "devDependencies": {
-    "@devvit/start": "^0.12.18",
-    "@eslint/js": "^10.0.1",
-    "typescript": "^6.0.2",
-    "typescript-eslint": "^8.58.1",
-    "vite": "^8.0.7"
+    "@devvit/start": "^0.15.1",
+    "@devvit/test": "^0.15.1",
+    "@types/node": "^26.6.5",
+    "oxfmt": "^0.75.0",
+    "oxlint": "^1.90.0",
+    "oxlint-tsgolint": "^7.0.2005",
+    "typescript": "5.8.3",
+    "vite": "^8.3.2",
+    "vitest": "^5.0.3"
   }
 }

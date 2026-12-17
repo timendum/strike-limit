@@ -1,0 +1,52 @@
+import { settings } from "@devvit/web/server";
+
+export async function getStrikeConfig() {
+  let [strikesBanStr, spanDays] = await Promise.all([
+    settings.get<string>("strikes-ban"),
+    settings.get<number>("span-days"),
+  ]);
+  // default, to avoid undefined
+  strikesBanStr = strikesBanStr || "3";
+  spanDays = spanDays || 0;
+  const strikesBan = strikesBanStr
+    .split(";")
+    .map((d) => Number(d))
+    .filter(Number.isFinite);
+  return {
+    strikesBan,
+    spanDays,
+  };
+}
+
+export async function getBanConfig() {
+  let [ignoreApproved, doBan, banText, banEntry, banDurationStr] = await Promise.all([
+    settings.get<boolean>("ignore-approved"),
+    settings.get<boolean>("do-ban"),
+    settings.get<string>("ban-text"),
+    settings.get<string>("ban-entry"),
+    settings.get<string>("ban-duration"),
+  ]);
+  banDurationStr = banDurationStr || "30";
+  ignoreApproved = ignoreApproved === undefined ? false : ignoreApproved;
+  doBan = doBan === undefined ? false : doBan;
+  banText = banText || "";
+  banEntry = banEntry || "";
+  const banDuration = banDurationStr
+    .split(";")
+    .map((d) => Number(d))
+    .filter(Number.isFinite);
+  return {
+    doBan,
+    ignoreApproved,
+    banText,
+    banEntry,
+    banDuration,
+  };
+}
+/** Returns config[nBans] or last config */
+export function getNForBan(nBans: number, config: number[]) {
+  if (nBans < config.length) {
+    return config[nBans];
+  }
+  return config[config.length - 1];
+}

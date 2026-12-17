@@ -25,7 +25,7 @@
   "dependencies": {
     "@devvit/web": "^0.15.1",
     "@hono/node-server": "^2.1.6",
-    "devvit": "^0.15.1",
+    "devvit": "^1.0.0",
     "hono": "^4.13.27",
     "temporal-polyfill": "^1.0.5"
   },
